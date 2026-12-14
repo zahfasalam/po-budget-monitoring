@@ -179,7 +179,7 @@ main{padding:0 clamp(16px,3vw,32px) 48px;width:100%;max-width:1380px}
 .doc dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:0;font-size:13.5px}
 .doc dt{color:var(--mute)}.doc dd{margin:0;text-align:right;font-weight:600;overflow-wrap:anywhere}
 .disc{color:var(--ok);font-size:12px;font-weight:700}
-.qth{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.qth{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
 .qth button,.qth span.e{aspect-ratio:1;border-radius:8px;border:1px solid var(--line);background:var(--soft);overflow:hidden;padding:0;cursor:pointer;display:grid;place-items:center;color:var(--mute)}
 .qth span.e{border-style:dashed;cursor:default;background:transparent}
 .qth img{width:100%;height:100%;object-fit:cover;display:block}
@@ -208,11 +208,11 @@ main{padding:0 clamp(16px,3vw,32px) 48px;width:100%;max-width:1380px}
 .gtabs img,.gtabs .gi{width:40px;height:40px;border-radius:7px;object-fit:cover;background:var(--soft)}
 </style>
 <section class="view" id="v-repository" hidden>
-  <div class="hero"><div><h1>Purchase Order Repository</h1><p class="lead">Arsip PO yang sudah rilis: 1 gambar PO dan hingga 4 scan quotation per PO, lengkap dengan vendor, harga per unit, dan harga setelah diskon.</p></div><div class="acts"><button class="btn pri" id="rUp"><span data-ic="plus"></span>Tambah PO</button></div></div>
-  <div class="card cap"><div><span class="big" id="rCount">0/6</span> <span class="mut">PO tersimpan</span><div class="mut" id="rCapNote" style="font-size:13px"></div></div><div id="rSegs"></div></div>
-  <div id="rBanner"></div>
-  <div class="tools"><label class="srch"><span data-ic="search"></span><input id="rQ" type="search" placeholder="Cari nomor PO, vendor, keterangan…" aria-label="Cari PO di repository"></label></div>
+  <div class="hero"><div><h1>Purchase Order Repository</h1><p class="lead">Arsip seluruh PO yang sudah rilis. Tiap PO berisi maksimal 6 dokumen: 1 gambar PO dan hingga 5 scan quotation, lengkap dengan vendor, harga per unit, dan harga setelah diskon.</p></div><div class="acts"><button class="btn pri" id="rUp"><span data-ic="plus"></span>Tambah PO</button></div></div>
+  <div class="kpis" id="rKpi"></div>
+  <div class="tools"><label class="srch"><span data-ic="search"></span><input id="rQ" type="search" placeholder="Cari nomor PO, vendor, keterangan…" aria-label="Cari PO di repository"></label><select id="rDiv" class="cell" style="width:auto;min-height:42px" aria-label="Filter divisi"></select><select id="rSort" class="cell" style="width:auto;min-height:42px" aria-label="Urutkan"><option value="date">Terbaru</option><option value="po">Nomor PO</option><option value="val">Nilai terbesar</option></select></div>
   <div class="dgrid" id="rGrid"></div>
+  <div class="pager" id="rPager"></div>
 </section>
 
 <style>
@@ -288,10 +288,9 @@ main{padding:0 clamp(16px,3vw,32px) 48px;width:100%;max-width:1380px}
         <label class="full">Nama perusahaan<input name="company" placeholder="Nama perusahaan"></label>
         <label>Batas peringatan (%)<input name="threshold" type="number" min="1" max="100" step="1"></label>
         <label>Tarif PPN (%)<input name="ppn" type="number" min="0" max="100" step="0.01"></label>
-        <label>Kapasitas repository (jumlah PO)<input name="repoCap" type="number" min="1" max="500" step="1"></label>
         <label class="chk full"><input type="checkbox" name="blockOver"> Blokir PO yang membuat divisi melebihi budget</label>
       </div>
-      <p class="hint">Kapasitas repository: jumlah PO maksimal di Purchase Order Repository (default 6). Batas peringatan: divisi diberi status Waspada saat pemakaian mencapai persentase ini. Jika blokir tidak aktif, PO yang melebihi budget tetap bisa disimpan setelah konfirmasi.</p>
+      <p class="hint">Batas peringatan: divisi diberi status Waspada saat pemakaian mencapai persentase ini. Jika blokir tidak aktif, PO yang melebihi budget tetap bisa disimpan setelah konfirmasi.</p>
       <div class="acts" style="margin-top:14px"><button class="btn pri">Simpan konfigurasi</button></div>
     </form>
     <div class="card">
@@ -413,12 +412,18 @@ const counted=p=>p.status!=='Draft'&&p.status!=='Cancelled';
 const extOf=n=>(String(n).split('.').pop()||'').toLowerCase();
 
 /* ---------- state & storage ---------- */
-const S={pos:{},docs:{},divs:{},cfg:{company:'',threshold:80,ppn:11,blockOver:false,repoCap:6},mode:'loading',ready:false,stale:false,year:now.getFullYear()};
+const S={pos:{},docs:{},divs:{},cfg:{company:'',threshold:80,ppn:11,blockOver:false},mode:'loading',ready:false,stale:false,year:now.getFullYear()};
 const COL={pos:'pos',docs:'docs',divs:'divisions'};
 let db=null,assets=null,dl=null,localDirty=false;
 const LS='pom.v1';
-function loadLocal(){try{const j=JSON.parse(localStorage.getItem(LS)||'null');if(j){S.pos=j.pos||{};S.docs=j.docs||{};S.divs=j.divs||{};S.cfg={...S.cfg,...(j.cfg||{})}}}catch(e){}}
-function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({pos:S.pos,docs:S.docs,divs:S.divs,cfg:S.cfg}))}catch(e){toast('Gagal menyimpan di browser: '+e.message,'bad')}}
+async function loadLocal(){let j=null;try{j=await IDB.kget('state')}catch(e){}if(!j){try{j=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}}return j}
+let saveT=0;
+function saveLocal(){clearTimeout(saveT);saveT=setTimeout(flushLocal,200)}
+async function flushLocal(){clearTimeout(saveT);saveT=0;const st={pos:S.pos,docs:S.docs,divs:S.divs,cfg:S.cfg};
+  try{await IDB.kput('state',st);try{localStorage.removeItem(LS)}catch(e){}}
+  catch(e){try{localStorage.setItem(LS,JSON.stringify(st))}catch(e2){toast('Gagal menyimpan di browser: '+e2.message,'bad')}}}
+addEventListener('visibilitychange',()=>{if(document.hidden&&saveT)flushLocal()});
+addEventListener('pagehide',()=>{if(saveT)flushLocal()});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function retry(f){try{return await f()}catch(e){if(e&&e.code==='unavailable'){await sleep(500+Math.random()*900);return f()}throw e}}
 function errMsg(e){const c=e&&e.code;if(c==='quota_exceeded')return 'Kapasitas database penuh. Hapus sebagian data lalu coba lagi.';if(c==='invalid_argument')return 'Anda tidak memiliki akses untuk mengubah data ini.';if(c==='revoked')return 'Koneksi penyimpanan terputus.';return (e&&e.message)||'Terjadi kesalahan.'}
@@ -439,7 +444,7 @@ async function putCfg(c){
   S.cfg=n;if(S.mode!=='db'){localDirty=true;saveLocal()}
   draw();
 }
-function goLocal(){if(S.mode==='db')return;S.mode='local';S.ready=true;loadLocal();draw()}
+async function goLocal(){if(S.mode!=='loading')return;S.mode='local';const j=await loadLocal();if(S.mode!=='local')return;if(j){S.pos=j.pos||{};S.docs=j.docs||{};S.divs=j.divs||{};S.cfg={...S.cfg,...(j.cfg||{})}}S.ready=true;draw()}
 function goDb(d){
   db=d;S.mode='db';S.ready=false;S.pos={};S.docs={};S.divs={};
   const pending=new Set(['pos','docs','divs','cfg']);
@@ -465,9 +470,10 @@ function init(){
 }
 
 /* ---------- file storage ---------- */
-const IDB={h:null,open(){return this.h||(this.h=new Promise((res,rej)=>{const r=indexedDB.open('pom-files',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
-  async tx(m,fn){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('f',m);const rq=fn(t.objectStore('f'));t.oncomplete=()=>res(rq.result);t.onerror=()=>rej(t.error)})},
-  put(id,b){return this.tx('readwrite',s=>s.put(b,id))},get(id){return this.tx('readonly',s=>s.get(id))},del(id){return this.tx('readwrite',s=>s.delete(id))}};
+const IDB={h:null,open(){return this.h||(this.h=new Promise((res,rej)=>{const r=indexedDB.open('pom-files',2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('f'))d.createObjectStore('f');if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv')};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async tx(m,fn,st='f'){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction(st,m);const rq=fn(t.objectStore(st));t.oncomplete=()=>res(rq.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+  put(id,b){return this.tx('readwrite',s=>s.put(b,id))},get(id){return this.tx('readonly',s=>s.get(id))},del(id){return this.tx('readwrite',s=>s.delete(id))},
+  kget(k){return this.tx('readonly',s=>s.get(k),'kv')},kput(k,v){return this.tx('readwrite',s=>s.put(v,k),'kv')}};
 const toB64=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(f)});
 const fromB64=(b,t)=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Blob([u],{type:t||''})};
 async function storeFile(file,id){
@@ -503,7 +509,6 @@ const divName=id=>S.divs[id]?.name||'(divisi terhapus)';
 const budgetOf=(d,y)=>+(d?.budgets?.[y]||0);
 const used=(divId,y,months)=>poList().filter(p=>(!divId||p.div===divId)&&yOf(p.date)===y&&(!months||months.includes(mOf(p.date)))&&counted(p)).reduce((s,p)=>s+(+p.total||0),0);
 const th=()=>+S.cfg.threshold||80;
-const cap=()=>Math.max(1,Math.round(+S.cfg.repoCap||6));
 const level=(u,b)=>b<=0?(u>0?'bad':'none'):u>b?'bad':pc(u,b)>=th()?'warn':'ok';
 const LVL={ok:['ok','Aman'],warn:['warn','Waspada'],bad:['bad','Over budget'],none:['','Belum diatur']};
 const lvBadge=l=>`<span class="bd ${LVL[l][0]}">${LVL[l][1]}</span>`;
@@ -512,7 +517,7 @@ const docByPo=no=>docList().find(d=>String(d.poNumber).trim().toLowerCase()===St
 const isDark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
 const C=()=>isDark()?{acc:'#7aa2ff',accA:'rgba(122,162,255,.16)',mute:'#97a6bb',grid:'rgba(148,163,184,.14)',bud:'#33476b',ok:'#4ade80',warn:'#fbbf24',bad:'#f87171',ink:'#e7ecf4',card:'#111a2b'}:{acc:'#1f4fb8',accA:'rgba(31,79,184,.10)',mute:'#5d6b80',grid:'rgba(15,39,71,.08)',bud:'#c9d3e3',ok:'#16a34a',warn:'#d97706',bad:'#dc2626',ink:'#13203a',card:'#ffffff'};
 function toast(m,t='ok'){const d=document.createElement('div');d.className='tst '+t;d.textContent=m;$('#toasts').append(d);setTimeout(()=>d.remove(),4500)}
-function canWrite(){if(S.mode==='db'&&!S.ready){toast('Data masih disinkronkan, coba lagi sebentar.','warn');return false}return S.mode!=='loading'}
+function canWrite(){if(!S.ready){toast('Data masih dimuat, coba lagi sebentar.','warn');return false}return true}
 
 /* ---------- modal ---------- */
 let lastFocus=null;
@@ -537,7 +542,7 @@ function years(){const s=new Set([now.getFullYear(),S.year]);poList().forEach(p=
 function fillSel(el,opts,val){const h=opts.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');if(el.dataset.h!==h){el.innerHTML=h;el.dataset.h=h}el.value=String(val)}
 function renderShell(){
   fillSel($('#yr'),years().map(y=>[y,y]),S.year);
-  const nd=docList().length;$('#nDoc').textContent=nd+'/'+cap();$('#nPo').textContent=poList().length;
+  const nd=docList().length;$('#nDoc').textContent=nf.format(nd);$('#nPo').textContent=poList().length;
   $('#coName').textContent=S.cfg.company||'Procurement Control';
   $('#sampleChip').hidden=!poList().some(p=>p.sample);
   const sc=$('#syncChip');
@@ -569,7 +574,7 @@ function rDash(){
     ['','receipt','Nilai PO terpakai',rpS(tu),tb>0?fp(pc(tu,tb))+' dari budget':'Budget belum diatur'],
     ['','trend','Sisa budget',`<span class="${sisa<0?'t-bad':''}">${rpS(sisa)}</span>`,sisa<0?'Melebihi budget':'Tersedia untuk PO baru'],
     ['','list','Jumlah PO '+y,nf.format(pos.length),`${drafts.length} draft · ${pos.filter(p=>p.status==='Cancelled').length} dibatalkan`],
-    ['','folder','PO di repository',docList().length+'/'+cap(),docList().length>=cap()?'Repository penuh':(cap()-docList().length)+' slot tersedia']
+    ['','folder','PO di repository',nf.format(docList().length),nf.format(docList().reduce((s,d)=>s+allFiles(d).length,0))+' dokumen tersimpan']
   ];
   $('#dKpi').innerHTML=k.map(([c,i,l,v,s])=>`<div class="kpi ${c}"><div class="l"><span>${ic(i)}</span>${esc(l)}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`).join('');
   const m=Array(12).fill(0);cnt.forEach(p=>m[mOf(p.date)-1]+=+p.total||0);
@@ -587,7 +592,7 @@ function rDash(){
 }
 
 /* ---------- repository ---------- */
-const QMAX=4;
+const QMAX=5,DMAX=6;
 const isImg=f=>!!f&&EXT[f.ext]==='img';
 const filesOf=d=>({po:d.po||(d.fileName?{name:d.fileName,size:d.size,ext:d.ext,type:d.type,store:d.store,ref:d.ref}:null),quot:Array.isArray(d.quot)?d.quot.filter(Boolean):[]});
 const fileAt=(d,k)=>{const f=filesOf(d);return !k||k==='po'?f.po:f.quot[+String(k).slice(1)]};
@@ -605,35 +610,39 @@ async function prep(file){
     const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.86));if(!b||b.size>=file.size)return file;
     return new File([b],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'})}catch(e){return file}
 }
-const RQ={q:''};
+const RQ={q:'',div:'',sort:'date',page:1},RPER=24;
 function rRepo(){
-  const all=docList(),n=all.length,c=cap(),full=n>=c,q=RQ.q.trim().toLowerCase();
-  const ds=q?all.filter(d=>[d.poNumber,d.vendor,d.notes,divName(d.div)].join(' ').toLowerCase().includes(q)):all;
-  $('#rCount').textContent=n+'/'+c;
-  $('#rSegs').innerHTML=c<=12?`<div class="segs${full?' full':''}" style="--n:${c}">${Array.from({length:c},(_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')}</div>`:`<div class="capbar"><i style="width:${Math.min(100,pc(n,c))}%${full?';background:var(--bad)':''}"></i></div>`;
-  $('#rCapNote').textContent=(full?'Kapasitas penuh':(c-n)+' slot tersisa')+' · tiap PO: 1 gambar PO + maks. '+QMAX+' quotation';
-  $('#rUp').disabled=full;
-  $('#rBanner').innerHTML=full?`<div class="banner">${ic('alert')}Repository penuh (${n}/${c}). Hapus salah satu PO, atau naikkan kapasitas di Settings.</div>`:'';
-  const cards=ds.map(d=>{const f=filesOf(d),fs=allFiles(d),hasP=d.price!=null&&d.price!=='',pd=d.priceDisc??d.price,disc=(+d.price||0)-(+pd||0);return `<article class="doc">
+  const all=docList(),q=RQ.q.trim().toLowerCase();
+  fillSel($('#rDiv'),[['','Semua divisi'],...divList().map(d=>[d.id,d.name])],RQ.div);
+  const cmp={date:(a,b)=>String(b.date).localeCompare(String(a.date))||(b.updatedAt||0)-(a.updatedAt||0),po:(a,b)=>String(a.poNumber).localeCompare(String(b.poNumber),'id',{numeric:true}),val:(a,b)=>(+b.total||0)-(+a.total||0)}[RQ.sort];
+  const ds=all.filter(d=>(!RQ.div||d.div===RQ.div)&&(!q||[d.poNumber,d.vendor,d.notes,divName(d.div)].join(' ').toLowerCase().includes(q))).sort(cmp);
+  const nDocs=all.reduce((s,d)=>s+allFiles(d).length,0),tot=all.reduce((s,d)=>s+(+d.total||0),0);
+  $('#rKpi').innerHTML=[['hl','folder','PO tersimpan',nf.format(all.length),'Tanpa batas jumlah PO'],['','file','Total dokumen',nf.format(nDocs),`Maks. ${DMAX} per PO: 1 gambar PO + ${QMAX} quotation`],['','receipt','Total nilai PO',rpS(tot),'Seluruh PO di repository']]
+    .map(([c,i,l,v,s])=>`<div class="kpi ${c}"><div class="l"><span>${ic(i)}</span>${esc(l)}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`).join('');
+  const pages=Math.max(1,Math.ceil(ds.length/RPER));if(RQ.page>pages)RQ.page=pages;
+  const pr=ds.slice((RQ.page-1)*RPER,RQ.page*RPER);
+  const cards=pr.map(d=>{const f=filesOf(d),fs=allFiles(d),hasP=d.price!=null&&d.price!=='',pd=d.priceDisc??d.price,disc=(+d.price||0)-(+pd||0);return `<article class="doc">
     <button class="cover" data-a="pv" data-id="${esc(d.id)}" data-k="po" aria-label="Lihat gambar PO ${esc(d.poNumber)}"${f.po?'':' disabled'}>${f.po?(isImg(f.po)?timg(d.id,'po',f.po,'Gambar PO '+d.poNumber):`<span class="ph">${ic(EXT[f.po.ext]==='xls'?'sheet':'file')}${esc(f.po.name)}</span>`):`<span class="ph">${ic('image')}Belum ada gambar PO</span>`}<span class="lbl">PO</span></button>
     <div class="db">
       <div class="dtop"><div><b>PO ${esc(d.poNumber)}</b><span class="mut">${esc(d.vendor)} · ${esc(divName(d.div))}</span></div></div>
       <dl><dt>Tanggal PO</dt><dd>${fdate(d.date)}</dd>${hasP?`<dt>Harga per unit</dt><dd class="num">${rp(d.price)}</dd><dt>Setelah diskon</dt><dd class="num">${rp(pd)}${disc>0?` <span class="disc">−${fp(pc(disc,d.price))}</span>`:''}</dd><dt>Qty</dt><dd class="num">${dec(+d.qty||0,2)}</dd>`:''}<dt>Total nilai PO</dt><dd class="num">${rp(d.total)}</dd></dl>
-      <div><div class="mut" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Quotation (${f.quot.length}/${QMAX})</div><div class="qth">${Array.from({length:QMAX},(_,i)=>f.quot[i]?`<button data-a="pv" data-id="${esc(d.id)}" data-k="q${i}" aria-label="Lihat quotation ${i+1}">${timg(d.id,'q'+i,f.quot[i],'Quotation '+(i+1))}</button>`:'<span class="e"></span>').join('')}</div></div>
+      <div><div class="mut" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Quotation ${f.quot.length}/${QMAX} · total dokumen ${fs.length}/${DMAX}</div><div class="qth">${Array.from({length:QMAX},(_,i)=>f.quot[i]?`<button data-a="pv" data-id="${esc(d.id)}" data-k="q${i}" aria-label="Lihat quotation ${i+1}">${timg(d.id,'q'+i,f.quot[i],'Quotation '+(i+1))}</button>`:'<span class="e"></span>').join('')}</div></div>
       ${d.notes?`<p class="note">${esc(d.notes)}</p>`:''}
       ${S.mode==='db'&&fs.some(([,x])=>x.store==='local')?'<p class="tag">Sebagian file hanya tersimpan di browser pengunggah</p>':''}
       <div class="dact"><button class="btn sm" data-a="pv" data-id="${esc(d.id)}" data-k="${fs[0]?.[0]||'po'}"${fs.length?'':' disabled'}>${ic('eye')}Lihat</button><button class="btn sm" data-a="re" data-id="${esc(d.id)}">${ic('edit')}Edit</button><button class="btn sm ic dg" data-a="rm" data-id="${esc(d.id)}" aria-label="Hapus PO dari repository">${ic('trash')}</button></div>
     </div></article>`});
-  if(!q){const left=c-n,k=c<=12?left:Math.min(1,left);for(let i=0;i<k;i++)cards.push(`<button class="slot" data-a="up">${ic('plus')}${c<=12?'Slot '+(n+i+1):'Tambah PO'}<small>Kosong · klik untuk mengisi</small></button>`)}
-  else if(!ds.length)cards.push(`<div class="empty">Tidak ada PO yang cocok dengan “${esc(RQ.q)}”.</div>`);
+  if(!all.length)cards.push(`<div class="card empty" style="grid-column:1/-1">${ic('folder')}<b>Repository masih kosong</b>Tambahkan PO yang sudah rilis beserta gambar PO dan scan quotation-nya.<div class="acts"><button class="btn pri" data-a="up">${ic('plus')}Tambah PO</button></div></div>`);
+  else if(!ds.length)cards.push(`<div class="empty" style="grid-column:1/-1">Tidak ada PO yang cocok dengan pencarian atau filter.</div>`);
   $('#rGrid').innerHTML=cards.join('');
+  $('#rPager').innerHTML=ds.length>RPER?`<span>Menampilkan ${(RQ.page-1)*RPER+1}–${Math.min(ds.length,RQ.page*RPER)} dari ${nf.format(ds.length)} PO</span><span class="acts"><button class="btn sm" data-a="rpg" data-id="-1"${RQ.page<=1?' disabled':''}>Sebelumnya</button>Hal ${RQ.page} / ${pages}<button class="btn sm" data-a="rpg" data-id="1"${RQ.page>=pages?' disabled':''}>Berikutnya</button></span>`:ds.length?`<span>${nf.format(ds.length)} PO</span>`:'';
   fillThumbs($('#rGrid'));
 }
-$('#rQ').oninput=e=>{RQ.q=e.target.value;draw()};
+$('#rQ').oninput=e=>{RQ.q=e.target.value;RQ.page=1;draw()};
+$('#rDiv').onchange=e=>{RQ.div=e.target.value;RQ.page=1;draw()};
+$('#rSort').onchange=e=>{RQ.sort=e.target.value;RQ.page=1;draw()};
 function entryForm(id){
   if(!canWrite())return;
   const d=id?S.docs[id]:null;
-  if(!d&&docList().length>=cap()){toast('Repository penuh. Hapus salah satu PO atau naikkan kapasitas di Settings.','bad');return}
   const divs=divList();
   if(!divs.length){toast('Tambahkan divisi terlebih dahulu di Settings.','warn');location.hash='pengaturan';return}
   $('#poList').innerHTML=poList().map(p=>`<option value="${esc(p.poNumber)}"></option>`).join('');vendList();
@@ -642,7 +651,7 @@ function entryForm(id){
   const st={po:fl.po?{old:fl.po,k:'po'}:null,quot:fl.quot.map((q,i)=>({old:q,k:'q'+i})),removed:[]};
   const urls=[];
   openModal(`<form id="upF">
-    <div class="mh"><div><h2>${d?'Edit PO '+esc(d.poNumber):'Tambah PO ke repository'}</h2><span class="mut" style="font-size:13px">${d?'':`Slot ${docList().length+1} dari ${cap()} · `}Gambar (JPG/PNG/WebP) atau PDF, maks 32 MB per file</span></div><button type="button" class="x" data-close aria-label="Tutup">${ic('x')}</button></div>
+    <div class="mh"><div><h2>${d?'Edit PO '+esc(d.poNumber):'Tambah PO ke repository'}</h2><span class="mut" style="font-size:13px">Maks. ${DMAX} dokumen per PO (1 gambar PO + ${QMAX} quotation) · gambar JPG/PNG/WebP atau PDF, maks 32 MB per file</span></div><button type="button" class="x" data-close aria-label="Tutup">${ic('x')}</button></div>
     <div class="fg">
       <label>Nomor PO<input name="poNumber" required list="poList" value="${esc(v.poNumber)}" placeholder="mis. 4071"></label>
       <label>Nama vendor<input name="vendor" required list="vendList" value="${esc(v.vendor)}" placeholder="mis. Antam"></label>
@@ -687,7 +696,6 @@ function entryForm(id){
     const c=calc(),no=f.poNumber.value.trim();
     if(c.pdv>c.p){toast('Harga setelah diskon tidak boleh lebih besar dari harga per unit.','warn');return}
     if(docList().some(x=>x.id!==id&&String(x.poNumber).trim().toLowerCase()===no.toLowerCase())){toast('Nomor PO ini sudah ada di repository. Buka kartunya lalu klik Edit.','warn');return}
-    if(!d&&docList().length>=cap()){toast('Repository penuh.','bad');return}
     const b=$('#upBtn'),news=[st.po,...st.quot].filter(x=>x&&x.file);let done=0;b.disabled=true;
     const prog=()=>{b.textContent=news.length?`Mengunggah ${done}/${news.length}…`:'Menyimpan…'};prog();
     let local=false;
@@ -870,7 +878,7 @@ $('#bPer').onchange=e=>{per=e.target.value;draw()};
 const STD=[['PRC','Procurement'],['FIN','Finance & Accounting'],['IT','Information Technology'],['HRGA','HR & GA'],['OPS','Operations'],['MKT','Marketing']];
 function rSet(){
   const a=document.activeElement,f=$('#sCfg');
-  if(!f.contains(a)){f.company.value=S.cfg.company||'';f.threshold.value=S.cfg.threshold??80;f.ppn.value=S.cfg.ppn??11;f.blockOver.checked=!!S.cfg.blockOver;f.repoCap.value=S.cfg.repoCap??6}
+  if(!f.contains(a)){f.company.value=S.cfg.company||'';f.threshold.value=S.cfg.threshold??80;f.ppn.value=S.cfg.ppn??11;f.blockOver.checked=!!S.cfg.blockOver}
   const md={loading:['refresh','Menghubungkan ke penyimpanan…',''],db:['cloud','Data tersimpan di Claude dan tersinkron untuk setiap orang yang membuka halaman ini.','File dokumen disimpan di penyimpanan aset artifact. Jika format ditolak (mis. Excel besar), file disimpan di browser pengunggah.'],local:['drive','Data tersimpan di browser ini (localStorage & IndexedDB).','Data tetap ada setelah refresh, tetapi tidak terlihat di perangkat atau browser lain. Gunakan Export backup untuk memindahkan data.']}[S.mode];
   $('#sMode').innerHTML=ic(md[0])+`<div><b>${md[1]}</b><div class="mut" style="font-size:13px">${md[2]}</div></div>`;
   $('#sDivT').textContent='Divisi & budget '+S.year;
@@ -886,7 +894,7 @@ function rSet(){
   $('#sStd').innerHTML=ds.length?'':`<div class="acts" style="margin-top:12px"><button class="btn" data-a="std">${ic('building')}Gunakan daftar divisi standar</button></div>`;
 }
 $('#sCfg').onsubmit=async e=>{e.preventDefault();if(!canWrite())return;const f=e.target;const t=Math.min(100,Math.max(1,+f.threshold.value||80));
-  try{await putCfg({company:f.company.value.trim(),threshold:t,ppn:Math.max(0,+f.ppn.value||0),blockOver:f.blockOver.checked,repoCap:Math.min(500,Math.max(1,Math.round(+f.repoCap.value||6)))});f.blur&&f.blur();document.activeElement.blur();toast('Konfigurasi disimpan.')}catch(err){toast('Gagal menyimpan: '+errMsg(err),'bad')}};
+  try{await putCfg({company:f.company.value.trim(),threshold:t,ppn:Math.max(0,+f.ppn.value||0),blockOver:f.blockOver.checked});f.blur&&f.blur();document.activeElement.blur();toast('Konfigurasi disimpan.')}catch(err){toast('Gagal menyimpan: '+errMsg(err),'bad')}};
 $('#sDivs').addEventListener('change',async e=>{const el=e.target.closest('[data-f]');if(!el||!canWrite())return;const d=S.divs[el.dataset.id];if(!d)return;const n=JSON.parse(JSON.stringify(d));const k=el.dataset.f;
   if(k==='budget'){n.budgets={...(n.budgets||{}),[S.year]:Math.max(0,Math.round(+el.value||0))}}else{const v=el.value.trim();if(k==='name'&&!v){toast('Nama divisi tidak boleh kosong.','warn');el.value=d.name;return}n[k]=k==='code'?v.toUpperCase():v}
   try{el.blur();await put('divs',d.id,n);toast('Divisi diperbarui.')}catch(err){toast('Gagal menyimpan: '+errMsg(err),'bad')}});
@@ -929,7 +937,7 @@ async function clearSample(){
 async function resetAll(){
   if(!canWrite())return;
   if(!await ask(`Hapus <b>semua</b> data: ${poList().length} PO, ${docList().length} dokumen, ${divList().length} divisi, dan konfigurasi? Tindakan ini permanen.`,'Hapus semua'))return;
-  try{for(const d of docList()){for(const [,x] of allFiles(d))await removeFile(x);await del('docs',d.id)}for(const p of poList())await del('pos',p.id);for(const d of divList())await del('divs',d.id);await putCfg({company:'',threshold:80,ppn:11,blockOver:false,repoCap:6});toast('Semua data dihapus.')}catch(e){toast('Gagal: '+errMsg(e),'bad')}
+  try{for(const d of docList()){for(const [,x] of allFiles(d))await removeFile(x);await del('docs',d.id)}for(const p of poList())await del('pos',p.id);for(const d of divList())await del('divs',d.id);await putCfg({company:'',threshold:80,ppn:11,blockOver:false});toast('Semua data dihapus.')}catch(e){toast('Gagal: '+errMsg(e),'bad')}
 }
 $('#sExp').onclick=()=>saveFile(`Backup_PO_Budget_${todayStr}.json`,JSON.stringify({app:'po-budget',version:1,exportedAt:new Date().toISOString(),config:S.cfg,divisions:divList(),transactions:poList(),documents:docList().map(({po,quot,ref,store,...d})=>({...d,files:allFiles(d).map(([,x,l])=>l+': '+x.name)}))},null,2));
 $('#sImp').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file||!canWrite())return;
@@ -938,7 +946,7 @@ $('#sImp').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(
     const clean=o=>typeof o==='object'&&o&&typeof o.id==='string'&&/^[\w.~:@+-]{1,120}$/.test(o.id);
     for(const d of j.divisions.filter(clean))await put('divs',d.id,d);
     for(const p of j.transactions.filter(clean))await put('pos',p.id,p);
-    if(j.config&&typeof j.config==='object')await putCfg({company:String(j.config.company||''),threshold:+j.config.threshold||80,ppn:+j.config.ppn||0,blockOver:!!j.config.blockOver,repoCap:Math.min(500,Math.max(1,Math.round(+j.config.repoCap||6)))});
+    if(j.config&&typeof j.config==='object')await putCfg({company:String(j.config.company||''),threshold:+j.config.threshold||80,ppn:+j.config.ppn||0,blockOver:!!j.config.blockOver});
     toast('Import selesai.')}catch(err){toast('Import gagal: '+errMsg(err),'bad')}};
 $('#sSample').onclick=loadSample;$('#sClrSample').onclick=clearSample;$('#sReset').onclick=resetAll;
 $('#rUp').onclick=()=>entryForm();
@@ -947,7 +955,7 @@ $('#rUp').onclick=()=>entryForm();
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-close]')){closeModal();return}
   const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const id=b.dataset.id;
-  ({pv:()=>preview(id,b.dataset.k),rm:()=>removeDoc(id),up:()=>entryForm(),re:()=>entryForm(id),ed:()=>poForm(id),dp:()=>removePo(id),dd:()=>removeDiv(id),std:stdDivs,sample:loadSample,pg:()=>{T.page+=+id;draw()}})[b.dataset.a]?.();
+  ({pv:()=>preview(id,b.dataset.k),rm:()=>removeDoc(id),up:()=>entryForm(),re:()=>entryForm(id),ed:()=>poForm(id),dp:()=>removePo(id),dd:()=>removeDiv(id),std:stdDivs,sample:loadSample,pg:()=>{T.page+=+id;draw()},rpg:()=>{RQ.page+=+id;draw();$('#v-repository').scrollIntoView()}})[b.dataset.a]?.();
 });
 new MutationObserver(()=>draw()).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>draw());
