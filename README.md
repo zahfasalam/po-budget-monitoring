@@ -19,7 +19,17 @@ Saat dijalankan di luar Claude (misalnya GitHub Pages atau dibuka langsung), dat
 - Data **tidak** terbagi antar perangkat/pengguna dan bisa hilang jika cache browser dihapus.
 - Gunakan **Settings → Export backup (JSON)** secara rutin. File gambar/PDF tidak ikut dalam backup.
 
+## Data bersama (opsional, Supabase)
+Supaya beberapa orang berbagi data dan file yang sama:
+1. Buat project gratis di supabase.com, lalu jalankan isi `supabase-setup.sql` di **SQL Editor**.
+2. **Authentication → Providers → Email**: matikan "Allow new users to sign up". Tambahkan akun teman lewat **Authentication → Users → Add user** (centang Auto Confirm User).
+3. Salin **Project URL** dan **anon public key** (Project Settings → API) ke `supabase-config.js`, lalu commit.
+4. Selama `supabase-config.js` masih berisi `GANTI_...`, aplikasi tetap memakai penyimpanan browser.
+
+Jangan pernah memasukkan `service_role` key ke repo.
+
 ## Library (dimuat dari CDN)
 - Chart.js 4.4.1 (grafik)
 - PDF.js 3.11.174 (preview PDF)
 - SheetJS 0.18.5 (preview Excel)
+- Supabase JS 2 (hanya dipakai jika data bersama diaktifkan)

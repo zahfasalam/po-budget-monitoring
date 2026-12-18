@@ -350,6 +350,9 @@ main{padding:0 clamp(16px,3vw,32px) 48px;width:100%;max-width:1380px}
 <datalist id="vendList"></datalist><datalist id="poList"></datalist>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="supabase-config.js"></script>
+<script src="supabase-adapter.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -458,6 +461,7 @@ function goDb(d){
   draw();
 }
 function init(){
+  if(window.SB_ENABLED){initSb();return}
   const has=window.claude&&typeof window.claude.use==='function';
   if(!has){goLocal();return}
   const t=setTimeout(()=>{if(S.mode==='loading')goLocal()},9000);
@@ -467,6 +471,11 @@ function init(){
     if(d&&(S.mode==='loading'||(S.mode==='local'&&!localDirty))){clearTimeout(t);goDb(d)}
     else if(!d&&S.mode==='loading'){clearTimeout(t);goLocal()}
   }).catch(()=>{if(S.mode==='loading'){clearTimeout(t);goLocal()}});
+}
+
+async function initSb(){
+  try{const a=await SBX.start();assets=a.assets;goDb(a.db)}
+  catch(e){toast('Gagal terhubung ke Supabase: '+((e&&e.message)||e),'bad');goLocal()}
 }
 
 /* ---------- file storage ---------- */
@@ -483,6 +492,7 @@ async function storeFile(file,id){
 }
 async function getBlob(d){
   const type=MIME[d.ext]||d.type||'';
+  if(d.store==='asset'&&assets&&assets.blob){const b=await assets.blob(d.ref);return b.type?b:new Blob([b],{type})}
   if(d.store==='asset'){const r=await fetch('/_blob/'+encodeURIComponent(d.ref));if(!r.ok)throw new Error('File tidak ditemukan di penyimpanan.');const b=await r.blob();return b.type?b:new Blob([b],{type})}
   if(d.store==='db'){if(!db)throw new Error('Penyimpanan cloud belum tersambung.');const s=await db.doc('files/'+d.ref).get();if(!s.exists)throw new Error('File tidak ditemukan.');const x=s.data();return fromB64(x.b64,x.type||type)}
   const b=await IDB.get(d.ref);if(!b)throw new Error('File ini tersimpan di browser lain dan tidak tersedia di sini.');return b;
@@ -547,7 +557,7 @@ function renderShell(){
   $('#sampleChip').hidden=!poList().some(p=>p.sample);
   const sc=$('#syncChip');
   if(S.mode==='db'&&!S.ready){sc.hidden=false;sc.className='chip'+(S.stale?' warn':'');sc.innerHTML=ic('refresh')+(S.stale?'Data belum terjangkau, mungkin belum terbaru':'Menyinkronkan…')}else sc.hidden=true;
-  const m=$('#sbMode'),md={loading:['refresh','Menghubungkan…','Memeriksa penyimpanan data'],db:['cloud','Tersimpan di Claude','Data tersinkron untuk semua pengguna halaman ini'],local:['drive','Tersimpan di browser ini','Data hanya ada di perangkat ini']}[S.mode];
+  const m=$('#sbMode'),md={loading:['refresh','Menghubungkan…','Memeriksa penyimpanan data'],db:window.SB_ENABLED?['cloud','Tersimpan di cloud','Data dibagi ke semua pengguna yang login']:['cloud','Tersimpan di Claude','Data tersinkron untuk semua pengguna halaman ini'],local:['drive','Tersimpan di browser ini','Data hanya ada di perangkat ini']}[S.mode];
   m.innerHTML=ic(md[0])+`<div><b>${md[1]}</b>${md[2]}</div>`;
 }
 $('#yr').onchange=e=>{S.year=+e.target.value;draw()};
@@ -879,7 +889,7 @@ const STD=[['PRC','Procurement'],['FIN','Finance & Accounting'],['IT','Informati
 function rSet(){
   const a=document.activeElement,f=$('#sCfg');
   if(!f.contains(a)){f.company.value=S.cfg.company||'';f.threshold.value=S.cfg.threshold??80;f.ppn.value=S.cfg.ppn??11;f.blockOver.checked=!!S.cfg.blockOver}
-  const md={loading:['refresh','Menghubungkan ke penyimpanan…',''],db:['cloud','Data tersimpan di Claude dan tersinkron untuk setiap orang yang membuka halaman ini.','File dokumen disimpan di penyimpanan aset artifact. Jika format ditolak (mis. Excel besar), file disimpan di browser pengunggah.'],local:['drive','Data tersimpan di browser ini (localStorage & IndexedDB).','Data tetap ada setelah refresh, tetapi tidak terlihat di perangkat atau browser lain. Gunakan Export backup untuk memindahkan data.']}[S.mode];
+  const md={loading:['refresh','Menghubungkan ke penyimpanan…',''],db:window.SB_ENABLED?['cloud','Data dan file tersimpan di Supabase dan dibagi ke semua pengguna yang login.','Perubahan teman muncul otomatis. Akun dikelola di dashboard Supabase (Authentication → Users).']:['cloud','Data tersimpan di Claude dan tersinkron untuk setiap orang yang membuka halaman ini.','File dokumen disimpan di penyimpanan aset artifact. Jika format ditolak (mis. Excel besar), file disimpan di browser pengunggah.'],local:['drive','Data tersimpan di browser ini (localStorage & IndexedDB).','Data tetap ada setelah refresh, tetapi tidak terlihat di perangkat atau browser lain. Gunakan Export backup untuk memindahkan data.']}[S.mode];
   $('#sMode').innerHTML=ic(md[0])+`<div><b>${md[1]}</b><div class="mut" style="font-size:13px">${md[2]}</div></div>`;
   $('#sDivT').textContent='Divisi & budget '+S.year;
   if($('#sDivs').contains(a)&&a.matches('input'))return;
